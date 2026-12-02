@@ -28,7 +28,7 @@
 
 Download the latest `Markdown-x.y.z.dmg` from [Releases](https://github.com/advandz/markdown-app/releases), open it and drag **Markdown** to **Applications**.
 
-Requires macOS 26 or later; the app runs natively on Apple silicon and Intel. It isn't notarized, so if macOS can't verify it, choose **Open Anyway** in **System Settings → Privacy & Security**.
+Requires macOS 26 or later and runs natively on Apple silicon and Intel. It isn't notarized, so if macOS can't verify it, choose **Open Anyway** in **System Settings → Privacy & Security**.
 
 ## macOS Gatekeeper
 
@@ -58,23 +58,11 @@ If the app isn't in **Applications**, use its actual path. Only do this for a co
 
 ## Build from source
 
-You need Xcode 26. The Command Line Tools alone also work, but give the app a static icon instead of the Liquid Glass one. Select Xcode once:
-
 ```bash
-sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-xcodebuild -runFirstLaunch
+./build.sh            # builds build/Markdown.app and build/Markdown-<version>.dmg
+./build.sh install    # also installs it to ~/Applications and registers QuickLook
+./build.sh test       # runs the tests and checks that every string is translated
 ```
-
-Then build:
-
-| Command | What it does |
-|:--|:--|
-| `./build.sh` | Builds the universal app and `build/Markdown-<version>.dmg` |
-| `./build.sh install` | Also installs to `~/Applications` and registers QuickLook |
-| `./build.sh test` | Runs the tests and checks that every string is translated |
-| `./Tools/make-icon.sh` | Re-renders the icon files from `Support/AppIcon.icon` |
-
-Translations live in `Support/Localization/App/<language>.lproj/Localizable.strings`, keyed by the English text. To add a language, add a folder with every key translated.
 
 ## Release
 
@@ -90,7 +78,7 @@ Updates are signed: the app only installs a disk image whose signature matches t
    gh release create v1.0.1 build/Markdown-1.0.1.dmg build/Markdown-1.0.1.dmg.sig --title "Markdown 1.0.1"
    ```
 
-The app checks the latest release each time it starts, and once a day while it stays open, and offers to install its DMG after checking the signature. A release without the `.sig` file isn't installed automatically; the app sends people to the release page instead.
+The app checks the latest release when it starts and once a day, and offers to install its DMG after checking the signature. A release without the `.sig` file isn't installed automatically; the app sends people to the release page instead.
 
 ## License
 
