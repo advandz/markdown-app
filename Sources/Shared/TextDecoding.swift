@@ -13,8 +13,8 @@ import Foundation
 /// without one accepts almost any bytes and turns legacy 8-bit files into
 /// nonsense. Everything else is UTF-8, then Windows-1252 (which most "ANSI"
 /// files are), then Latin-1, which accepts any byte.
-enum TextDecoding {
-    static func decode(_ data: Data) -> (text: String, encoding: String.Encoding) {
+public enum TextDecoding {
+    public static func decode(_ data: Data) -> (text: String, encoding: String.Encoding) {
         let bytes = [UInt8](data.prefix(4))
         if bytes.starts(with: [0xFF, 0xFE, 0x00, 0x00]) || bytes.starts(with: [0x00, 0x00, 0xFE, 0xFF]),
            let text = String(data: data, encoding: .utf32) {

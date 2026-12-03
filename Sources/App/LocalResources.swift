@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MarkdownShared
 import UniformTypeIdentifiers
 import WebKit
 
@@ -63,6 +64,7 @@ enum LocalResources {
     }
 
     @MainActor
+    /// Answers `mdpreview://` requests by reading the file in the app, off the main thread.
     final class SchemeHandler: NSObject, WKURLSchemeHandler {
         /// Requests in flight. The task objects stay on the main thread; only
         /// their IDs travel to the background read.

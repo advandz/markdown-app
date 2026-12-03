@@ -425,6 +425,7 @@ final class MarkdownTextView: NSTextView {
                 actionName: level == 0 ? String(localized: "Body") : String(localized: "Heading \(level)"))
     }
 
+    /// The line prefixes the list and quote commands add or remove.
     enum LineKind {
         case bullet, numbered, checklist, quote
 
@@ -494,6 +495,7 @@ final class MarkdownTextView: NSTextView {
 
 // MARK: - Theme
 
+/// Fonts and paragraph style for the editor, from the user's settings.
 struct EditorTheme {
     var base: NSFont
     var bold: NSFont

@@ -8,6 +8,7 @@
 import AppKit
 import SwiftUI
 
+/// A document's window: builds it and its toolbar, and handles the view, search and zoom commands.
 final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     let model: EditorModel
 

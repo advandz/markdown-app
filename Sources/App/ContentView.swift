@@ -9,6 +9,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
+/// A document window's content: the editor, the preview or both, and the status pill.
 struct ContentView: View {
     @Bindable var model: EditorModel
     @AppStorage(Preferences.showWordCount) private var showWordCount = true
@@ -73,31 +74,23 @@ private struct StatusPill: View {
     }
 
     private var label: String {
+        // Counts use the String Catalog's plural variations; String(localized:) groups the digits.
         if let matchCount {
-            switch matchCount {
-            case 0: return String(localized: "No matches")
-            case 1: return String(localized: "1 match")
-            default: return String(localized: "\(matchCount.formatted()) matches")
-            }
+            return matchCount == 0 ? String(localized: "No matches") : String(localized: "\(matchCount) matches")
         }
         switch style {
         case 1:
-            return stats.characters == 1
-                ? String(localized: "1 character")
-                : String(localized: "\(stats.characters.formatted()) characters")
+            return String(localized: "\(stats.characters) characters")
         case 2:
-            return stats.lines == 1
-                ? String(localized: "1 line")
-                : String(localized: "\(stats.lines.formatted()) lines")
+            return String(localized: "\(stats.lines) lines")
         default:
-            let words = stats.words == 1
-                ? String(localized: "1 word")
-                : String(localized: "\(stats.words.formatted()) words")
+            let words = String(localized: "\(stats.words) words")
             return stats.words == 0 ? words : String(localized: "\(words) · \(stats.readingMinutes) min read")
         }
     }
 }
 
+/// The draggable line between the editor and the preview in Split view; double-click to centre it.
 private struct SplitDivider: View {
     @Binding var fraction: CGFloat
     let totalWidth: CGFloat
@@ -128,6 +121,7 @@ private struct SplitDivider: View {
 
 // MARK: - AppKit bridges
 
+/// Hosts the model's editor scroll view, which outlives switching between views.
 private struct EditorView: NSViewRepresentable {
     let model: EditorModel
 
@@ -139,6 +133,7 @@ private struct EditorView: NSViewRepresentable {
     func updateNSView(_ nsView: NSScrollView, context: Context) {}
 }
 
+/// Hosts the model's preview web view and keeps its content clear of the toolbar.
 private struct PreviewView: NSViewRepresentable {
     let controller: PreviewController
     let topInset: CGFloat

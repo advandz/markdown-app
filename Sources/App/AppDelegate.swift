@@ -8,7 +8,8 @@
 import AppKit
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+/// App lifecycle, the About panel, the Settings sheet and the Markdown Guide.
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private weak var settingsParent: NSWindow?
 
@@ -19,10 +20,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Updater.shared.start()
+        if DemoData.isEnabled {
+            MainActor.assumeIsolated { DemoData.openSample() }   // and no update checks
+        } else {
+            Updater.shared.start()
+        }
     }
 
-    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { !DemoData.isEnabled }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -40,42 +45,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate()
     }
 
-    /// Settings opens as a sheet on the front document window, which it blocks
-    /// until Done, Return, Escape or ⌘W closes it. With no document window open,
-    /// it's a centered app-modal window instead.
+    /// Settings opens as a sheet on the front document window, which it blocks until Done, Return,
+    /// Escape or ⌘W closes it. With no document window open, a new document opens first.
     @objc func showSettings(_ sender: Any?) {
         if let window = settingsWindow {   // already open
             (settingsParent ?? window).makeKeyAndOrderFront(sender)
             return
         }
-        if let parent = frontDocumentWindow() {
-            let window = makeSettingsWindow(maxHeight: parent.contentLayoutRect.height - 24)
-            settingsWindow = window
-            settingsParent = parent
-            parent.makeKeyAndOrderFront(sender)
-            parent.beginSheet(window) { [weak self] _ in
-                self?.settingsWindow = nil
-                self?.settingsParent = nil
-            }
-        } else {
-            let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
-            let window = makeSettingsWindow(maxHeight: screenHeight - 120)
-            settingsWindow = window
-            window.center()
-            NSApp.activate()
-            NSApp.runModal(for: window)   // returns once windowWillClose stops the modal session
-            settingsWindow = nil
+        if frontDocumentWindow() == nil {
+            NSDocumentController.shared.newDocument(sender)
+        }
+        guard let parent = frontDocumentWindow() else { return }
+        let window = makeSettingsWindow()
+        settingsWindow = window
+        settingsParent = parent
+        NSApp.activate()
+        parent.makeKeyAndOrderFront(sender)
+        parent.beginSheet(window) { [weak self] _ in
+            self?.settingsWindow = nil
+            self?.settingsParent = nil
         }
     }
 
-    /// Done, Escape, ⌘W and the close button all end up here.
+    /// Done, Escape and ⌘W all end up here.
     private func closeSettings() {
-        guard let window = settingsWindow else { return }
-        if let parent = window.sheetParent {
-            parent.endSheet(window)
-        } else {
-            window.close()
-        }
+        guard let window = settingsWindow, let parent = window.sheetParent else { return }
+        parent.endSheet(window)
     }
 
     private func frontDocumentWindow() -> NSWindow? {
@@ -84,27 +79,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func makeSettingsWindow(maxHeight: CGFloat) -> NSWindow {
+    private func makeSettingsWindow() -> NSWindow {
         let close: () -> Void = { [weak self] in self?.closeSettings() }
         let hosting = NSHostingController(rootView: SettingsView(done: close))
         hosting.sizingOptions = [.preferredContentSize]
-        if hosting.view.fittingSize.height > maxHeight {
-            // Too tall for the window: scroll the form instead of hanging past its bottom.
-            hosting.rootView = SettingsView(done: close, height: maxHeight)
-        }
         let window = SettingsWindow(contentViewController: hosting)
         window.title = String(localized: "Settings")
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         window.dismiss = close
-        window.delegate = self
         return window
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow,
-              window === settingsWindow, NSApp.modalWindow === window else { return }
-        NSApp.stopModal()
     }
 
     @objc func showMarkdownGuide(_ sender: Any?) {
@@ -119,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-/// The Settings sheet or window: Escape, ⌘W and the close button do what Done does.
+/// The Settings sheet: Escape and ⌘W do what Done does.
 private final class SettingsWindow: NSWindow {
     var dismiss: () -> Void = {}
 

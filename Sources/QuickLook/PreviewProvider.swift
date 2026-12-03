@@ -6,6 +6,7 @@
 //
 
 import Cocoa
+import MarkdownShared
 import QuickLookUI
 import UniformTypeIdentifiers
 

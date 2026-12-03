@@ -154,6 +154,7 @@ enum MarkdownHighlighter {
         storage.endEditing()
     }
 
+    /// A fenced code block or front matter: its body and its fence lines.
     struct FencedBlock {
         var body: NSRange
         var fences: [NSRange]

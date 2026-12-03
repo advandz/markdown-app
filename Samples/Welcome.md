@@ -54,3 +54,5 @@ Links work too: [Daring Fireball](https://daringfireball.net/projects/markdown/)
 Hidden content revealed.
 
 </details>
+
+Copyright © 2026 Advandz Technologies, LLC.

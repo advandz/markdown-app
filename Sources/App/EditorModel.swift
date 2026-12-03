@@ -6,8 +6,10 @@
 //
 
 import AppKit
+import MarkdownShared
 import Observation
 
+/// Word, character and line counts for the status pill.
 struct TextStats: Equatable {
     var words = 0
     var characters = 0

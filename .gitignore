@@ -1,22 +1,20 @@
-# Build output: ./build.sh and Tools/make-icon.sh write everything here
-# (the app, the DMG, test runner, object slices and icon previews).
-/build/
+#
+#  .gitignore
+#  Markdown
+#
+#  Copyright © 2026 Advandz Technologies, LLC.
+#
 
-# Packaged and intermediate artifacts, wherever they end up
-*.dmg
-*.o
-*.dSYM/
-*.iconset/
+# Build output: build-app.sh and Scripts/make-icon.sh write here (the app, the DMG and its
+# signature, icon previews); SwiftPM keeps its per-architecture builds in .build.
+build/
+.build/
+.swiftpm/
 
-# Xcode and Swift Package Manager leftovers, if the sources are opened there
+# Xcode leftovers, if the package is opened there
+*.xcodeproj
 DerivedData/
 xcuserdata/
-*.xcuserstate
-.swiftpm/
-.build/
 
 # macOS
 .DS_Store
-.AppleDouble
-.LSOverride
-._*

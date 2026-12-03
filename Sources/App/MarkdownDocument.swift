@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MarkdownShared
 import UniformTypeIdentifiers
 
 /// A Markdown file. The editor's text view owns the live text; the document

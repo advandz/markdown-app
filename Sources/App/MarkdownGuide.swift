@@ -5,6 +5,7 @@
 //  Copyright © 2026 Advandz Technologies, LLC.
 //
 
+/// The Markdown Guide (Help menu): a sample document that covers the syntax.
 enum MarkdownGuide {
     static let text = """
     # Markdown Guide

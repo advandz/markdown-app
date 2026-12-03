@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 /// Decides what clicking a link in a document does. Documents can come from
 /// anywhere, so a link must never launch an app or run a script by itself.
 enum LinkPolicy {
+    /// What clicking a link does.
     enum Action: Equatable {
         /// Web and mail links open in the user's browser or mail app.
         case open

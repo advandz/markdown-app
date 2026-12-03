@@ -13,9 +13,9 @@ import Foundation
 /// Git repository, it reaches the whole repository, so `../images/a.png`
 /// works the way it does on GitHub. Nothing else on the disk is served, so a
 /// document can't pull in, say, photos from elsewhere in the home folder.
-enum DocumentFolder {
+public enum DocumentFolder {
     /// The top of the tree a document in `directory` may read from.
-    static func root(for directory: URL) -> URL {
+    public static func root(for directory: URL) -> URL {
         let start = resolved(directory)
         let home = resolved(FileManager.default.homeDirectoryForCurrentUser)
         var folder = start
@@ -33,7 +33,7 @@ enum DocumentFolder {
     }
 
     /// Whether `file` lies inside `root`, after resolving `..` and symbolic links.
-    static func contains(_ root: URL, _ file: URL) -> Bool {
+    public static func contains(_ root: URL, _ file: URL) -> Bool {
         let rootPath = resolved(root).path
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         return resolved(file).path.hasPrefix(prefix)

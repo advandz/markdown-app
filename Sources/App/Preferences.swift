@@ -7,6 +7,7 @@
 
 import AppKit
 
+/// A window's three views: the text only, both side by side, or the formatted page only.
 enum ViewMode: String, CaseIterable, Identifiable {
     case edit, split, preview
 
@@ -37,6 +38,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// The editor fonts offered in Settings.
 enum EditorFont: String, CaseIterable, Identifiable {
     case monospaced, system, serif
 
@@ -66,6 +68,7 @@ enum EditorFont: String, CaseIterable, Identifiable {
     }
 }
 
+/// UserDefaults keys and helpers for the app's settings.
 enum Preferences {
     static let editorFont = "editorFont"
     static let fontSize = "fontSize"

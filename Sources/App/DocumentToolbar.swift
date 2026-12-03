@@ -13,6 +13,7 @@ import SwiftUI
 /// Built with AppKit so every item gets the system's Liquid Glass treatment.
 extension DocumentWindowController: NSToolbarDelegate, NSSearchFieldDelegate {
 
+    /// Identifiers of the toolbar's items.
     enum ToolbarID {
         static let mode = NSToolbarItem.Identifier("view-mode")
         static let format = NSToolbarItem.Identifier("format")

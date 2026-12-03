@@ -6,7 +6,6 @@
 //
 
 import AppKit
-import Security
 import SwiftUI
 
 // MARK: - Versions
@@ -34,6 +33,7 @@ struct AppVersion: Comparable, CustomStringConvertible {
         components + Array(repeating: 0, count: max(0, count - components.count))
     }
 
+    // Missing components count as zero, so 1.2 == 1.2.0.
     static func < (a: AppVersion, b: AppVersion) -> Bool {
         let n = max(a.components.count, b.components.count)
         return a.padded(to: n).lexicographicallyPrecedes(b.padded(to: n))
@@ -50,10 +50,16 @@ struct AppVersion: Comparable, CustomStringConvertible {
     static var current: AppVersion {
         AppVersion(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") ?? AppVersion("0")!
     }
+
+    /// The newest release version among tag names, with the tag it came from.
+    static func newest(in tags: [String]) -> (tag: String, version: AppVersion)? {
+        tags.compactMap { tag in AppVersion(tag).map { (tag, $0) } }.max { $0.1 < $1.1 }
+    }
 }
 
 // MARK: - GitHub
 
+/// A newer release found on GitHub.
 struct AvailableUpdate {
     let version: AppVersion
     let tag: String
@@ -65,6 +71,7 @@ struct AvailableUpdate {
     let pageURL: URL
 }
 
+/// Why an update check or install failed, with a user-facing description.
 enum UpdateError: LocalizedError {
     case server(Int)
     case invalidDownload(String)
@@ -78,51 +85,51 @@ enum UpdateError: LocalizedError {
     }
 }
 
+/// The parts of the GitHub API's tag and release JSON that the updater reads.
+private struct GitHubTag: Decodable { let name: String }
+
 private struct GitHubRelease: Decodable {
     struct Asset: Decodable {
         let name: String
         let browserDownloadURL: URL
         enum CodingKeys: String, CodingKey { case name, browserDownloadURL = "browser_download_url" }
     }
-    let tagName: String
     let body: String?
     let htmlURL: URL?
     let assets: [Asset]
-    enum CodingKeys: String, CodingKey { case body, assets, htmlURL = "html_url", tagName = "tag_name" }
+    enum CodingKeys: String, CodingKey { case body, assets, htmlURL = "html_url" }
 }
 
 // MARK: - Updater
 
-/// Checks the GitHub repository's latest release for a newer version and
-/// offers to install it, remind later, or skip that version.
+/// Checks the GitHub repository's tags for a newer version and offers to
+/// install it, remind later, or skip that version.
 @MainActor
 final class Updater: NSObject {
     static let shared = Updater()
-    nonisolated static let repository = "advandz/markdown-app"
+    static let repository = "advandz/markdown-app"
 
     private var isChecking = false
     private var pendingUpdate: AvailableUpdate?
     private var installer: UpdateInstaller?
     private var timer: Timer?
 
-    /// The API base URL. A hidden `UpdateFeedURL` default can point it elsewhere
-    /// for testing, over HTTPS or to this Mac only. Downloads still have to come
-    /// from this repository's releases or this Mac (see `isTrusted`).
-    private var feedBase: String {
-        if let custom = UserDefaults.standard.string(forKey: "UpdateFeedURL"),
-           let url = URL(string: custom), url.scheme == "https" || Self.isLocal(url) {
-            return custom
-        }
-        return "https://api.github.com/repos/\(Self.repository)"
-    }
+    /// The API base URL. For testing only, the MARKDOWN_UPDATE_FEED environment variable can
+    /// point it elsewhere. (A stored preference is deliberately not honoured: any program running
+    /// as you could set it and have Markdown install its own app.)
+    private var feedOverride: String? { ProcessInfo.processInfo.environment["MARKDOWN_UPDATE_FEED"] }
+    private var feedBase: String { feedOverride ?? "https://api.github.com/repos/\(Self.repository)" }
 
     // MARK: Scheduling
 
-    /// When automatic checks are on: checks every time Markdown starts, then
-    /// once a day for as long as it stays open.
+    /// Checks shortly after every launch, then again once a day while the app stays open.
     func start() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.checkAtLaunch() }
-        // Hourly ticks; a check only runs once a day has passed since the last one.
+        guard timer == nil else { return }               // only once, even if the window is reopened
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            // Markdown lets people turn automatic checks off in Settings.
+            guard UserDefaults.standard.bool(forKey: Preferences.checkForUpdates) else { return }
+            self?.check(userInitiated: false)
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkIfDue() }
         }
@@ -138,28 +145,26 @@ final class Updater: NSObject {
         }
     }
 
-    private func checkAtLaunch() {
-        guard UserDefaults.standard.bool(forKey: Preferences.checkForUpdates) else { return }
-        check(userInitiated: false)
-    }
-
+    /// Runs an automatic check if the last one was more than a day ago.
     private func checkIfDue() {
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: Preferences.checkForUpdates) else { return }
-        let last = defaults.double(forKey: Preferences.lastUpdateCheck)
+        let last = defaults.double(forKey: "lastUpdateCheck")
         guard Date().timeIntervalSince1970 - last > 24 * 60 * 60 else { return }
         check(userInitiated: false)
     }
 
     // MARK: Checking
 
+    /// Menu action: always reports the result, even when there's nothing new.
     @objc func checkForUpdates(_ sender: Any?) {
         check(userInitiated: true)
     }
 
+    /// Looks for a newer release. Automatic checks stay silent unless there's an update to offer.
     func check(userInitiated: Bool) {
         if let installer {
-            // An update is downloading or waiting for Markdown to quit.
+            // An update is downloading or waiting for Markdown to quit. Automatic checks leave it be.
             if userInitiated { installer.bringToFront() }
             return
         }
@@ -170,14 +175,14 @@ final class Updater: NSObject {
             defer { isChecking = false }
             do {
                 let update = try await fetchNewestUpdate()
-                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Preferences.lastUpdateCheck)
+                UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastUpdateCheck")
 
                 guard let update, update.version > .current else {
                     if userInitiated { showUpToDate() }
                     return
                 }
                 // Automatic checks respect "Skip This Version"; asking explicitly always shows it.
-                let skipped = UserDefaults.standard.string(forKey: Preferences.skippedVersion)
+                let skipped = UserDefaults.standard.string(forKey: "skippedVersion")
                 if !userInitiated, skipped == update.version.description { return }
 
                 if userInitiated || NSApp.isActive {
@@ -191,30 +196,35 @@ final class Updater: NSObject {
         }
     }
 
-    /// The latest published release. GitHub leaves out drafts and pre-releases,
-    /// so a tag pushed before its release exists is never offered.
+    /// Finds the highest version tag, then its release for notes and the signed disk image.
     private func fetchNewestUpdate() async throws -> AvailableUpdate? {
-        guard let release: GitHubRelease = try await get("releases/latest"),
-              let version = AppVersion(release.tagName) else { return nil }
+        let tags: [GitHubTag] = try await get("tags?per_page=100")
+        guard let newest = AppVersion.newest(in: tags.map(\.name)) else { return nil }
 
-        let encodedTag = release.tagName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? release.tagName
-        let dmgAsset = release.assets.first { $0.name.lowercased().hasSuffix(".dmg") }
-        let sigAsset = dmgAsset.flatMap { dmg in release.assets.first { $0.name == dmg.name + ".sig" } }
-        let page = release.htmlURL
+        let encodedTag = newest.tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? newest.tag
+        let release: GitHubRelease? = try? await get("releases/tags/\(encodedTag)")
+        let testing = feedOverride != nil
+        let dmgAsset = release?.assets.first { $0.name.lowercased().hasSuffix(".dmg") }
+        let dmg = dmgAsset?.browserDownloadURL
+        let sig = dmgAsset.flatMap { dmgAsset in
+            release?.assets.first { $0.name == dmgAsset.name + ".sig" }
+        }?.browserDownloadURL
+        let page = release?.htmlURL
             ?? URL(string: "https://github.com/\(Self.repository)/releases/tag/\(encodedTag)")!
 
         return AvailableUpdate(
-            version: version,
-            tag: release.tagName,
-            notes: release.body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
-            downloadURL: dmgAsset.map(\.browserDownloadURL).flatMap { Self.isTrusted($0) ? $0 : nil },
-            signatureURL: sigAsset.map(\.browserDownloadURL).flatMap { Self.isTrusted($0) ? $0 : nil },
+            version: newest.version,
+            tag: newest.tag,
+            notes: release?.body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            // URLs from the API response are only used if they point at GitHub.
+            downloadURL: dmg.map { Self.isTrusted($0, testing: testing) } == true ? dmg : nil,
+            signatureURL: sig.map { Self.isTrusted($0, testing: testing) } == true ? sig : nil,
             pageURL: page
         )
     }
 
-    /// Fetches and decodes a feed resource; nil when it doesn't exist (no release yet).
-    private func get<T: Decodable>(_ path: String) async throws -> T? {
+    /// GETs and decodes a GitHub REST API path relative to the feed base.
+    private func get<T: Decodable>(_ path: String) async throws -> T {
         guard let url = URL(string: "\(feedBase)/\(path)") else { throw UpdateError.server(0) }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -222,21 +232,19 @@ final class Updater: NSObject {
         request.setValue("Markdown/\(AppVersion.current)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 404 { return nil }
         guard status == 200 else { throw UpdateError.server(status) }
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    /// Updates download from this repository's GitHub releases over HTTPS
-    /// (or from this Mac, when testing).
-    nonisolated static func isTrusted(_ url: URL) -> Bool {
-        if isLocal(url) { return true }
-        return url.scheme == "https" && url.host?.lowercased() == "github.com"
-            && url.path.lowercased().hasPrefix("/\(repository.lowercased())/releases/download/")
-    }
-
-    nonisolated static func isLocal(_ url: URL) -> Bool {
-        ["http", "https"].contains(url.scheme ?? "") && ["127.0.0.1", "localhost", "::1"].contains(url.host ?? "")
+    /// Downloads must come over HTTPS from GitHub (or, when testing, from this Mac).
+    nonisolated static func isTrusted(_ url: URL, testing: Bool = false) -> Bool {
+        let host = (url.host ?? "").lowercased()
+        if testing {
+            if url.scheme == "https" { return true }
+            return url.scheme == "http" && ["127.0.0.1", "localhost", "::1"].contains(host)
+        }
+        guard url.scheme == "https" else { return false }
+        return host == "github.com" || host.hasSuffix(".github.com") || host.hasSuffix(".githubusercontent.com")
     }
 
     // MARK: Prompts
@@ -244,8 +252,6 @@ final class Updater: NSObject {
     /// "Install Update", "Later" or "Skip This Version".
     private func present(_ update: AvailableUpdate) {
         NSApp.activate()
-        // Unsigned or unverifiable updates are offered as a download page instead,
-        // where macOS checks what the user downloads.
         let canInstall = update.downloadURL != nil && update.signatureURL != nil && UpdateInstaller.canReplaceRunningApp
 
         let alert = NSAlert()
@@ -271,12 +277,13 @@ final class Updater: NSObject {
                 NSWorkspace.shared.open(update.pageURL)
             }
         case .alertThirdButtonReturn:
-            UserDefaults.standard.set(update.version.description, forKey: Preferences.skippedVersion)
+            UserDefaults.standard.set(update.version.description, forKey: "skippedVersion")
         default:
             break   // Later: ask again at the next check
         }
     }
 
+    /// Starts the download-and-install flow, keeping the installer alive until it finishes or fails.
     private func install(_ update: AvailableUpdate) {
         let installer = UpdateInstaller(update: update)
         installer.onFailure = { [weak self] error in
@@ -361,8 +368,10 @@ final class Updater: NSObject {
 
 @MainActor
 @Observable
+/// Observable state for the install progress window.
 private final class InstallProgress {
     var message = ""
+    /// Download progress from 0 to 1; nil shows an indeterminate bar.
     var fraction: Double? = 0
     var canCancel = true
 }
@@ -378,6 +387,7 @@ final class UpdateInstaller: NSObject {
     private let progress = InstallProgress()
     private var window: NSWindow?
     private var task: URLSessionDownloadTask?
+    private var signature = ""
     private var observation: NSKeyValueObservation?
     private let workDirectory = FileManager.default.temporaryDirectory
         .appendingPathComponent("MarkdownUpdate-\(UUID().uuidString)", isDirectory: true)
@@ -396,9 +406,7 @@ final class UpdateInstaller: NSObject {
         return fm.isWritableFile(atPath: app.deletingLastPathComponent().path) && fm.isWritableFile(atPath: path)
     }
 
-    /// The release's signature, fetched before the disk image is downloaded.
-    private var signature = ""
-
+    /// Shows the progress window, fetches the signature, then downloads the image.
     func start() {
         guard let url = update.downloadURL, let signatureURL = update.signatureURL else { return }
         showWindow()
@@ -408,7 +416,7 @@ final class UpdateInstaller: NSObject {
             do {
                 signature = try await Self.fetchSignature(signatureURL)
             } catch {
-                fail(UpdateError.invalidDownload(String(localized: "The downloaded update isn't signed by Markdown's developer.")))
+                fail(UpdateError.invalidDownload(String(localized: "The update has no valid signature, so it wasn't installed.")))
                 return
             }
             guard window != nil else { return }   // cancelled meanwhile
@@ -418,14 +426,16 @@ final class UpdateInstaller: NSObject {
 
     /// The signature file is a short base64 line.
     nonisolated private static func fetchSignature(_ url: URL) async throws -> String {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("Markdown/\(AppVersion.current)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
+        // A real signature is under 100 bytes; refuse anything large.
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1024,
               let text = String(data: data, encoding: .utf8) else { throw UpdateError.server(0) }
         return text
     }
 
+    /// Downloads the disk image into the work directory, reporting progress to the window.
     private func beginDownload(_ url: URL) {
         try? FileManager.default.createDirectory(at: workDirectory, withIntermediateDirectories: true)
         let destination = workDirectory.appendingPathComponent("Markdown-\(update.version).dmg")
@@ -457,6 +467,7 @@ final class UpdateInstaller: NSObject {
         task.resume()
     }
 
+    /// Brings the progress window forward, e.g. when the user checks again mid-install.
     func bringToFront() {
         if isWaitingForQuit {
             promptToQuit()
@@ -476,6 +487,7 @@ final class UpdateInstaller: NSObject {
         observation = nil
         switch result {
         case .failure(let error):
+            // A cancelled download was already cleaned up by `cancel()`.
             if (error as? URLError)?.code == .cancelled { return }
             fail(error)
         case .success(let dmg):
@@ -488,10 +500,11 @@ final class UpdateInstaller: NSObject {
             let version = update.version
             let work = workDirectory
             let signature = signature
+            // Verifying, mounting and copying block, so they run off the main actor.
             Task.detached {
                 do {
-                    let staged = try Self.stage(dmg: dmg, signature: signature, work: work, version: version,
-                                                bundleID: bundleID, target: target)
+                    let staged = try Self.stage(dmg: dmg, work: work, version: version, bundleID: bundleID,
+                                                target: target, signature: signature)
                     await MainActor.run { self.relaunch(replacing: target, with: staged) }
                 } catch {
                     await MainActor.run { self.fail(error) }
@@ -500,16 +513,14 @@ final class UpdateInstaller: NSObject {
         }
     }
 
-    /// Checks the image's signature, mounts it, checks the app inside and copies
-    /// it next to the running app (same volume, so the final swap is a quick rename).
-    nonisolated private static func stage(dmg: URL, signature: String, work: URL, version: AppVersion,
-                                          bundleID: String, target: URL) throws -> URL {
-        // Before anything opens the image: it must carry a valid signature from our
-        // key, for this version (see UpdateSigning).
+    /// Mounts the image, checks the app inside and copies it next to the
+    /// running app (same volume, so the final swap is a quick rename).
+    nonisolated private static func stage(dmg: URL, work: URL, version: AppVersion,
+                                          bundleID: String, target: URL, signature: String) throws -> URL {
+        // Before anything opens the image: it must carry a valid signature from our key.
         guard UpdateSigning.verify(file: dmg, version: version.description, signature: signature) else {
-            throw UpdateError.invalidDownload(String(localized: "The downloaded update isn't signed by Markdown's developer."))
+            throw UpdateError.invalidDownload(String(localized: "The update's signature doesn't match, so it wasn't installed."))
         }
-
         let mountPoint = work.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         try run("/usr/bin/hdiutil", ["attach", dmg.path, "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mountPoint.path])
@@ -517,6 +528,8 @@ final class UpdateInstaller: NSObject {
 
         let apps = (try FileManager.default.contentsOfDirectory(at: mountPoint, includingPropertiesForKeys: nil))
             .filter { $0.pathExtension == "app" }
+        // The image must hold this same app (bundle ID), at exactly the advertised version, with an
+        // intact code signature. The Ed25519 check above is the real gate; these catch mix-ups.
         guard let app = apps.first, let bundle = Bundle(url: app), bundle.bundleIdentifier == bundleID else {
             throw UpdateError.invalidDownload(String(localized: "The downloaded disk image doesn't contain Markdown."))
         }
@@ -531,12 +544,8 @@ final class UpdateInstaller: NSObject {
         } catch {
             throw UpdateError.invalidDownload(String(localized: "The downloaded app's code signature isn't valid."))
         }
-        // Once Markdown is signed by a developer (rather than ad hoc), an update
-        // must be signed by the same developer, not merely be intact.
-        if let team = teamIdentifier(of: target), teamIdentifier(of: app) != team {
-            throw UpdateError.invalidDownload(String(localized: "The downloaded app isn't signed by the same developer."))
-        }
 
+        // A hidden sibling of the installed app; ditto keeps the bundle's permissions and extended attributes.
         let staged = target.deletingLastPathComponent()
             .appendingPathComponent(".\(target.deletingPathExtension().lastPathComponent)-update.app")
         try? FileManager.default.removeItem(at: staged)
@@ -570,9 +579,8 @@ final class UpdateInstaller: NSObject {
     /// Tells the helper to reopen Markdown: present only when the user chose to restart.
     private var relaunchMarker: URL { workDirectory.appendingPathComponent("relaunch") }
 
-    /// Quits so the helper can swap the app in. A document can put the quit off
-    /// (asking about unsaved changes) or cancel it; the update then waits for
-    /// the next time Markdown quits.
+    /// Quits so the helper can swap the app in. A document can put the quit off (asking about
+    /// unsaved changes) or cancel it; the update then waits for the next time Markdown quits.
     private func quitToInstall() {
         FileManager.default.createFile(atPath: relaunchMarker.path, contents: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
@@ -613,10 +621,13 @@ final class UpdateInstaller: NSObject {
         if alert.runModal() == .alertFirstButtonReturn { quitToInstall() }
     }
 
+    /// Arguments: the app's PID, the installed app path, the staged app path and the work folder.
+    /// Waits for the app to quit (however long it stays open), swaps the bundles keeping a backup until
+    /// the swap succeeds, re-registers the app and its extensions with Launch Services, reopens it if
+    /// the user chose to restart, and removes the download.
     private static let installScript = """
     #!/bin/sh
-    # Replaces Markdown.app once the running copy has quit, reopens it if the
-    # user chose to restart, and removes the download.
+    # Replaces Markdown.app once the running copy has quit, then relaunches it if asked to.
     PID="$1"; TARGET="$2"; STAGED="$3"; WORK="$4"
     [ -n "$PID" ] && [ -d "$TARGET" ] && [ -d "$STAGED" ] && [ -d "$WORK" ] || exit 1
     while kill -0 "$PID" 2>/dev/null; do sleep 0.5; done
@@ -634,16 +645,7 @@ final class UpdateInstaller: NSObject {
     rm -rf "${WORK:?}"
     """
 
-    /// The Developer ID team that signed an app, or nil when it's signed ad hoc.
-    nonisolated private static func teamIdentifier(of app: URL) -> String? {
-        var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
-        var info: CFDictionary?
-        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-              let info = info as? [String: Any] else { return nil }
-        return info[kSecCodeInfoTeamIdentifier as String] as? String
-    }
-
+    /// Runs a command-line tool to completion, throwing if it exits non-zero. Output is discarded.
     nonisolated private static func run(_ tool: String, _ arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
@@ -659,11 +661,13 @@ final class UpdateInstaller: NSObject {
         }
     }
 
+    /// Closes the window, removes the work directory and reports the error.
     private func fail(_ error: Error) {
         finish()
         onFailure?(error)
     }
 
+    /// Closes the window and removes downloaded files.
     private func finish() {
         observation = nil
         window?.close()
@@ -673,6 +677,7 @@ final class UpdateInstaller: NSObject {
 
     // MARK: Window
 
+    /// A small titled window with no close button; the only way out is Cancel (while downloading).
     private func showWindow() {
         let view = UpdateProgressView(progress: progress) { [weak self] in self?.cancel() }
         let hosting = NSHostingController(rootView: view)
@@ -688,6 +693,7 @@ final class UpdateInstaller: NSObject {
     }
 }
 
+/// The progress window's content: app icon, status message, progress bar and Cancel.
 private struct UpdateProgressView: View {
     let progress: InstallProgress
     let cancel: () -> Void

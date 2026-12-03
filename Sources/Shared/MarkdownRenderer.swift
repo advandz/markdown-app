@@ -10,7 +10,7 @@ import Foundation
 /// Converts Markdown into HTML using Foundation's CommonMark/GFM parser
 /// (`AttributedString(markdown:)`), walking its presentation intents to
 /// rebuild the block structure. Shared by the app and the QuickLook extension.
-enum MarkdownRenderer {
+public enum MarkdownRenderer {
 
     /// Renders `markdown` to an HTML fragment.
     /// - Parameters:
@@ -18,7 +18,7 @@ enum MarkdownRenderer {
     ///     (used by QuickLook to attach local images). Return `nil` to keep it.
     ///   - sanitize: clean raw HTML and keep only safe links and local images,
     ///     for viewers that run scripts (QuickLook). See `HTMLSanitizer`.
-    static func html(from markdown: String, imageSource: ((String) -> String?)? = nil, sanitize: Bool = false) -> String {
+    public static func html(from markdown: String, imageSource: ((String) -> String?)? = nil, sanitize: Bool = false) -> String {
         let source = preprocess(markdown, imageSource: imageSource)
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true,
@@ -116,7 +116,9 @@ enum MarkdownRenderer {
 
 // MARK: - HTML builder
 
+/// Walks the parsed text runs and opens and closes HTML blocks as their presentation intents change.
 private struct HTMLBuilder {
+    /// A block whose closing tag is still to come, with what's needed to finish it.
     struct OpenBlock {
         let identity: Int
         let kind: PresentationIntent.Kind

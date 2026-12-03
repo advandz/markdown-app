@@ -9,19 +9,19 @@ import Foundation
 
 /// The HTML page and stylesheet used to present rendered Markdown,
 /// shared by the app's preview and the QuickLook extension.
-enum PreviewTheme {
+public enum PreviewTheme {
 
     /// What a page may load. Documents can contain raw HTML, so a rendered page
     /// never runs scripts, embeds other pages or submits forms, and only loads
     /// files the context allows.
-    enum ContentPolicy: Equatable {
+    public enum ContentPolicy: Equatable {
         /// The app's preview and PDF export: files near the document (served by
         /// the app through `mdpreview:`), plus web images when allowed.
         case app(remoteImages: Bool)
         /// QuickLook: only the images attached to the preview.
         case quickLook
 
-        var header: String {
+        public var header: String {
             switch self {
             case .app(let remoteImages):
                 let images = "mdpreview: data:" + (remoteImages ? " https: http:" : "")
@@ -37,7 +37,7 @@ enum PreviewTheme {
 
     /// A complete HTML document wrapping a rendered body. Pass `policy` for
     /// every page that's displayed; exported HTML goes without one.
-    static func page(body: String, title: String = "", baseURL: URL? = nil, extraCSS: String = "",
+    public static func page(body: String, title: String = "", baseURL: URL? = nil, extraCSS: String = "",
                      policy: ContentPolicy? = nil) -> String {
         var head = ""
         if let policy {

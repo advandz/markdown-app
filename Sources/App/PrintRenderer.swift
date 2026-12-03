@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MarkdownShared
 import WebKit
 
 /// Renders a document into an offscreen web view for printing and PDF export,

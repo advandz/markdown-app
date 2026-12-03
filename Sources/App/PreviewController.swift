@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MarkdownShared
 import WebKit
 
 /// Owns the preview web view. The page shell is loaded once; edits are
